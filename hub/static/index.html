@@ -89,7 +89,7 @@
     box-shadow:none;
   }
   button.ghost:hover { background:#222a38; border-color:#454d5a; filter:none; box-shadow:none; }
-  button.ghost.btn-dim.active { background:var(--panel2); border-color:var(--accent); color:var(--accent); }
+  button.ghost.btn-dim.active, button.ghost.btn-range.active { background:var(--panel2); border-color:var(--accent); color:var(--accent); }
   button.danger { background:transparent; border:1px solid rgba(248,81,73,.4); color:var(--red); box-shadow:none; }
   button.danger:hover { background:rgba(248,81,73,.12); filter:none; box-shadow:none; }
   button:disabled { opacity:.45; cursor:not-allowed; filter:none; box-shadow:none; transform:none; }
@@ -344,10 +344,12 @@
       <h2 data-i18n="usage.title">Token 用量统计</h2>
       <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:6px">
         <button class="ghost btn-range" data-days="0" data-i18n="usage.today">当天</button>
+        <button class="ghost btn-range" data-range="month" data-i18n="usage.thisMonth">本月</button>
         <button class="ghost btn-range" data-days="3" data-i18n="usage.last3">最近 3 天</button>
         <button class="ghost btn-range" data-days="7" data-i18n="usage.lastWeek">最近一周</button>
         <button class="ghost btn-range" data-days="15" data-i18n="usage.last15">最近 15 天</button>
         <button class="ghost btn-range" data-days="30" data-i18n="usage.lastMonth">最近一个月</button>
+        <button class="ghost btn-range" data-range="all" data-i18n="usage.allTime">全部</button>
       </div>
       <div class="row" style="margin-bottom:14px">
         <label class="muted" data-i18n="usage.from">起始</label><input type="date" id="from-date" />
@@ -532,6 +534,8 @@ const I18N = {
     "btn.copy": "复制",
     "usage.title": "Token 用量统计",
     "usage.today": "当天",
+    "usage.thisMonth": "本月",
+    "usage.allTime": "全部",
     "usage.last3": "最近 3 天",
     "usage.lastWeek": "最近一周",
     "usage.last15": "最近 15 天",
@@ -695,6 +699,8 @@ const I18N = {
     "btn.copy": "Copy",
     "usage.title": "Token usage",
     "usage.today": "Today",
+    "usage.thisMonth": "This month",
+    "usage.allTime": "All time",
     "usage.last3": "Last 3 days",
     "usage.lastWeek": "Last week",
     "usage.last15": "Last 15 days",
@@ -1123,19 +1129,30 @@ async function refreshRecent() {
 }
 $("btn-refresh-usage").onclick = refreshUsage;
 
-// 快捷时段:当天=今天;最近N天=今天往前 N-1 天。填入日期框并刷新。
+// 快捷时段:当天=今天;最近N天=今天往前 N 天;本月=本月 1 号到今天;全部=不限日期。
+// 填入日期框、高亮所选按钮并刷新。默认是「本月」。
 function ymd(d) {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 }
-document.querySelectorAll(".btn-range").forEach(b => b.onclick = () => {
-  const days = +b.dataset.days;
+function setRange(b) {
   const to = new Date();
-  const from = new Date();
-  from.setDate(from.getDate() - days);
-  $("from-date").value = ymd(from);
-  $("to-date").value = ymd(to);
-  refreshUsage();
-});
+  let from = new Date();
+  if (b.dataset.range === "all") {
+    $("from-date").value = ""; $("to-date").value = "";
+  } else {
+    if (b.dataset.range === "month") from = new Date(to.getFullYear(), to.getMonth(), 1);
+    else from.setDate(from.getDate() - +b.dataset.days);
+    $("from-date").value = ymd(from);
+    $("to-date").value = ymd(to);
+  }
+  document.querySelectorAll(".btn-range").forEach(x => x.classList.toggle("active", x === b));
+}
+document.querySelectorAll(".btn-range").forEach(b => b.onclick = () => { setRange(b); refreshUsage(); });
+// A hand-picked date no longer matches any preset, so drop the highlight.
+["from-date", "to-date"].forEach(id => $(id).addEventListener("change", () =>
+  document.querySelectorAll(".btn-range").forEach(x => x.classList.remove("active"))));
+// Default view: this month. Runs before boot()'s first refreshUsage().
+setRange(document.querySelector('.btn-range[data-range="month"]'));
 
 // 按模型 / 按 API Key 切换
 document.querySelectorAll(".btn-dim").forEach(b => b.onclick = () => {
