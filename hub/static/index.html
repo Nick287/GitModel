@@ -1020,9 +1020,12 @@ function renderByDay(rows) {
 
 async function refreshUsage() {
   const params = new URLSearchParams();
-  const f = $("from-date").value, t = $("to-date").value;
-  if (f) params.set("since", Math.floor(new Date(f + "T00:00:00").getTime()/1000));
-  if (t) params.set("until", Math.floor(new Date(t + "T23:59:59").getTime()/1000));
+  // Not `f` / `t`: a local `t` shadows the i18n t(), and the first row with
+  // no model name then threw "t is not a function", blanking every table
+  // below the totals.
+  const fromDate = $("from-date").value, toDate = $("to-date").value;
+  if (fromDate) params.set("since", Math.floor(new Date(fromDate + "T00:00:00").getTime()/1000));
+  if (toDate) params.set("until", Math.floor(new Date(toDate + "T23:59:59").getTime()/1000));
   const r = await api("/api/usage?" + params.toString());
   if (!r.ok) return;
   const d = await r.json();
