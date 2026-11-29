@@ -117,6 +117,56 @@ def logout() -> None:
     store.clear_oauth_token()
     _api_token_mem.clear()
     _credential_state.clear()
+    _account_cache.clear()
+
+
+# --------------------------------------------------------------------------- #
+# Signed-in GitHub account
+# --------------------------------------------------------------------------- #
+# The portal polls status every 15 s, but the account behind a token never
+# changes, so one lookup per token per hour is plenty. Keyed on the token
+# itself, so signing in as someone else refetches without an explicit reset.
+_ACCOUNT_TTL = 3600.0
+_account_cache: dict[str, Any] = {}
+
+
+async def get_account() -> dict[str, Any] | None:
+    """The GitHub account the stored OAuth token belongs to, or None.
+
+    The device flow requests ``read:user``, so the token can read
+    ``GET /user``. Any failure (network, revoked token) answers None rather
+    than raising: this is display-only and must never break the status view.
+    A failure is not cached, so the next poll tries again.
+    """
+    try:
+        token = get_oauth_token()
+    except NotAuthenticatedError:
+        return None
+    now = time.time()
+    if _account_cache.get("token") == token and now - _account_cache.get("at", 0.0) < _ACCOUNT_TTL:
+        return _account_cache["account"]
+    try:
+        r = await _client().get(
+            "https://api.github.com/user",
+            headers={
+                "Authorization": f"token {token}",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+    except httpx.HTTPError:
+        return None
+    if r.status_code != 200:
+        return None
+    u = r.json()
+    account = {
+        "login": u.get("login"),
+        "id": u.get("id"),
+        "name": u.get("name"),
+        "avatar_url": u.get("avatar_url"),
+        "html_url": u.get("html_url"),
+    }
+    _account_cache.update(token=token, at=now, account=account)
+    return account
 
 
 # --------------------------------------------------------------------------- #
