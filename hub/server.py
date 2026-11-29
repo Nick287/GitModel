@@ -21,6 +21,7 @@ Management portal API:
     POST /api/auth/device/start
     POST /api/auth/device/poll
     POST /api/auth/logout
+    GET  /api/copilot/account      (signed-in GitHub login / id)
     GET  /api/models
     GET  /api/usage
     GET  /api/usage/recent
@@ -1069,6 +1070,17 @@ async def api_copilot_logout(x_admin_token: str | None = Header(default=None)) -
     _check_admin(x_admin_token)
     cc.logout()
     return {"ok": True}
+
+
+@app.get("/api/copilot/account")
+async def api_copilot_account(x_admin_token: str | None = Header(default=None)) -> Any:
+    """Which GitHub account the hub is signed in as.
+
+    Admin-only, unlike /api/status: the account name identifies a person, and
+    /api/status is readable by anyone who can reach the hub.
+    """
+    _check_admin(x_admin_token)
+    return {"account": await cc.get_account()}
 
 
 @app.get("/api/models")

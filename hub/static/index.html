@@ -183,6 +183,11 @@
   .tag-err { color:var(--red); border-color:rgba(248,81,73,.4); background:rgba(248,81,73,.1); }
 
   .hidden { display:none; }
+  /* Signed-in GitHub account next to the Copilot status badge */
+  .copilot-account { display:inline-flex; align-items:center; gap:8px; font-size:13px; }
+  .copilot-account.hidden { display:none; }
+  .copilot-account img { width:22px; height:22px; border-radius:50%; border:1px solid var(--border2); }
+  .copilot-account .muted { font-size:12px; }
   a { color:var(--accent); text-decoration:none; }
   a:hover { text-decoration:underline; }
   .key { font-family:ui-monospace,monospace; font-size:12px; word-break:break-all; color:#aeb9c4; }
@@ -291,6 +296,7 @@
       <div class="row" style="margin-bottom:10px">
         <span class="muted" data-i18n="dash.backendState">后端状态：</span>
         <span id="copilot-state" class="badge off" data-i18n="dash.checking">检查中…</span>
+        <span id="copilot-account" class="copilot-account hidden"></span>
       </div>
       <div class="row">
         <button id="btn-login" data-i18n="dash.startLogin">开始登录</button>
@@ -599,6 +605,8 @@ const I18N = {
     "status.expired": "登录已失效",
     "status.expiredHint": "GitHub 已拒绝当前登录，通常是该 GitHub 账号在别处重新登录过（GitHub 每个账号只保留一份有效登录）。请重新登录以恢复服务。",
     "status.connected": "已连接",
+    "dash.accountId": "用户 ID",
+    "dash.accountTitle": "Hub 当前登录的 GitHub 账号",
     "status.disconnected": "未连接",
     "flow.getting": "正在获取登录码…",
     "flow.startFail": "启动登录失败",
@@ -760,6 +768,8 @@ const I18N = {
     "status.expired": "Sign-in expired",
     "status.expiredHint": "GitHub rejected the stored sign-in, usually because this GitHub account signed in to Copilot somewhere else -- GitHub keeps only one active sign-in per account. Sign in again to restore service.",
     "status.connected": "Connected",
+    "dash.accountId": "User ID",
+    "dash.accountTitle": "GitHub account the hub is signed in as",
     "status.disconnected": "Disconnected",
     "flow.getting": "Getting a sign-in code…",
     "flow.startFail": "Failed to start sign-in",
@@ -929,6 +939,36 @@ async function refreshStatus() {
     cs.className = "badge " + cls;
     cs.title = expired ? t("status.expiredHint") : "";
   }
+  refreshAccount(d.logged_in && !expired);
+}
+
+// Which GitHub account the hub is signed in as. Fetched once per sign-in
+// (the backend caches too), not on every 15 s status poll; undefined means
+// "not loaded yet", so a failed lookup is simply retried on the next poll.
+let _account = undefined;
+let _accountLoading = false;
+async function refreshAccount(show) {
+  if (!show) { _account = undefined; renderAccount(); return; }
+  if (_account === undefined && appInited && !_accountLoading) {
+    _accountLoading = true;
+    try {
+      const r = await api("/api/copilot/account");
+      if (r.ok) _account = (await r.json()).account || undefined;
+    } catch {} finally { _accountLoading = false; }
+  }
+  renderAccount();
+}
+function renderAccount() {
+  const el = $("copilot-account");
+  if (!el) return;
+  const a = _account;
+  if (!a || !a.login) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+  el.innerHTML =
+    (a.avatar_url ? `<img src="${esc(a.avatar_url)}" alt="" />` : "") +
+    `<a href="${esc(a.html_url || "https://github.com/" + a.login)}" target="_blank" rel="noopener">@${esc(a.login)}</a>` +
+    (a.id != null ? `<span class="muted">${esc(t("dash.accountId"))}: ${esc(a.id)}</span>` : "");
+  el.title = (a.name ? a.name + " · " : "") + t("dash.accountTitle");
+  el.classList.remove("hidden");
 }
 
 // ---------- Dashboard quick stats ----------
@@ -974,7 +1014,7 @@ $("btn-login").onclick = async () => {
       pd = await pr.json();
     } catch (e) { setTimeout(poll, interval); return; }
     if (myFlow !== flowId) return;
-    if (pd.status === "success") { $("login-state").textContent = t("flow.success"); $("btn-login").disabled = false; refreshStatus(); refreshUsage(); return; }
+    if (pd.status === "success") { $("login-state").textContent = t("flow.success"); $("btn-login").disabled = false; _account = undefined; refreshStatus(); refreshUsage(); return; }
     if (pd.status === "error") { $("login-state").textContent = t("flow.error") + (pd.error || ""); $("btn-login").disabled = false; return; }
     if (pd.error === "slow_down") { interval += 5000; $("login-state").textContent = t("flow.slowDown"); }
     else { $("login-state").textContent = t("flow.polling"); }
@@ -985,6 +1025,7 @@ $("btn-login").onclick = async () => {
 $("btn-copilot-logout").onclick = async () => {
   flowId++; $("btn-login").disabled = false;
   await api("/api/auth/copilot/logout", { method: "POST" });
+  _account = undefined;
   $("login-box").classList.add("hidden");
   refreshStatus();
 };
@@ -1020,9 +1061,12 @@ function renderByDay(rows) {
 
 async function refreshUsage() {
   const params = new URLSearchParams();
-  const f = $("from-date").value, t = $("to-date").value;
-  if (f) params.set("since", Math.floor(new Date(f + "T00:00:00").getTime()/1000));
-  if (t) params.set("until", Math.floor(new Date(t + "T23:59:59").getTime()/1000));
+  // Not `f` / `t`: a local `t` shadows the i18n t(), and the first row with
+  // no model name then threw "t is not a function", blanking every table
+  // below the totals.
+  const fromDate = $("from-date").value, toDate = $("to-date").value;
+  if (fromDate) params.set("since", Math.floor(new Date(fromDate + "T00:00:00").getTime()/1000));
+  if (toDate) params.set("until", Math.floor(new Date(toDate + "T23:59:59").getTime()/1000));
   const r = await api("/api/usage?" + params.toString());
   if (!r.ok) return;
   const d = await r.json();
