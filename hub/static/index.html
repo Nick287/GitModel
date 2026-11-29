@@ -89,7 +89,7 @@
     box-shadow:none;
   }
   button.ghost:hover { background:#222a38; border-color:#454d5a; filter:none; box-shadow:none; }
-  button.ghost.btn-dim.active { background:var(--panel2); border-color:var(--accent); color:var(--accent); }
+  button.ghost.btn-dim.active, button.ghost.btn-range.active { background:var(--panel2); border-color:var(--accent); color:var(--accent); }
   button.danger { background:transparent; border:1px solid rgba(248,81,73,.4); color:var(--red); box-shadow:none; }
   button.danger:hover { background:rgba(248,81,73,.12); filter:none; box-shadow:none; }
   button:disabled { opacity:.45; cursor:not-allowed; filter:none; box-shadow:none; transform:none; }
@@ -183,6 +183,7 @@
   .tag-err { color:var(--red); border-color:rgba(248,81,73,.4); background:rgba(248,81,73,.1); }
 
   .hidden { display:none; }
+  .tok-abbr, .stat-box .n[title]:not([title=""]) { cursor:help; text-decoration:underline dotted rgba(139,148,158,.5); text-underline-offset:3px; }
   /* Signed-in GitHub account next to the Copilot status badge */
   .copilot-account { display:inline-flex; align-items:center; gap:8px; font-size:13px; }
   .copilot-account.hidden { display:none; }
@@ -344,10 +345,12 @@
       <h2 data-i18n="usage.title">Token 用量统计</h2>
       <div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:6px">
         <button class="ghost btn-range" data-days="0" data-i18n="usage.today">当天</button>
+        <button class="ghost btn-range" data-range="month" data-i18n="usage.thisMonth">本月</button>
         <button class="ghost btn-range" data-days="3" data-i18n="usage.last3">最近 3 天</button>
         <button class="ghost btn-range" data-days="7" data-i18n="usage.lastWeek">最近一周</button>
         <button class="ghost btn-range" data-days="15" data-i18n="usage.last15">最近 15 天</button>
         <button class="ghost btn-range" data-days="30" data-i18n="usage.lastMonth">最近一个月</button>
+        <button class="ghost btn-range" data-range="all" data-i18n="usage.allTime">全部</button>
       </div>
       <div class="row" style="margin-bottom:14px">
         <label class="muted" data-i18n="usage.from">起始</label><input type="date" id="from-date" />
@@ -532,6 +535,9 @@ const I18N = {
     "btn.copy": "复制",
     "usage.title": "Token 用量统计",
     "usage.today": "当天",
+    "usage.thisMonth": "本月",
+    "unit.million": "百万",
+    "usage.allTime": "全部",
     "usage.last3": "最近 3 天",
     "usage.lastWeek": "最近一周",
     "usage.last15": "最近 15 天",
@@ -695,6 +701,9 @@ const I18N = {
     "btn.copy": "Copy",
     "usage.title": "Token usage",
     "usage.today": "Today",
+    "usage.thisMonth": "This month",
+    "unit.million": "M",
+    "usage.allTime": "All time",
     "usage.last3": "Last 3 days",
     "usage.lastWeek": "Last week",
     "usage.last15": "Last 15 days",
@@ -979,7 +988,7 @@ async function refreshDashboard() {
   if (r.ok) {
     const d = await r.json();
     $("d-req").textContent = fmt(d.totals.requests);
-    $("d-tok").textContent = fmt(d.totals.total_tokens);
+    setTok($("d-tok"), d.totals.total_tokens);
     $("d-cost").textContent = money(d.totals.equivalent_cost ?? d.totals.cost);
     $("d-quota").textContent = fmt(d.totals.quota_requests || 0);
   }
@@ -1032,6 +1041,25 @@ $("btn-copilot-logout").onclick = async () => {
 
 // ---------- Usage ----------
 function fmt(n) { return (n||0).toLocaleString(); }
+// Token counts from 1e9 up read as millions ("1,523.4 百万"); the exact
+// figure moves to a hover tooltip. Smaller counts render exactly as before.
+const TOK_ABBREV_AT = 1e9;
+function fmtTok(n) {
+  n = n || 0;
+  if (Math.abs(n) < TOK_ABBREV_AT) return fmt(n);
+  return (n / 1e6).toLocaleString(undefined, { maximumFractionDigits: 1 }) + " " + t("unit.million");
+}
+// For innerHTML: wraps an abbreviated count in a span carrying the exact one.
+function tok(n) {
+  n = n || 0;
+  return Math.abs(n) < TOK_ABBREV_AT ? fmt(n) : `<span class="tok-abbr" title="${fmt(n)}">${fmtTok(n)}</span>`;
+}
+// For a stat box: abbreviated text, exact value on hover (cleared otherwise).
+function setTok(el, n) {
+  n = n || 0;
+  el.textContent = fmtTok(n);
+  el.title = Math.abs(n) < TOK_ABBREV_AT ? "" : fmt(n);
+}
 function money(n) { return "$" + (Number(n)||0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:4}); }
 function esc(s) { return String(s==null?"":s).replace(/[&<>"]/g, c =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
@@ -1071,10 +1099,10 @@ async function refreshUsage() {
   if (!r.ok) return;
   const d = await r.json();
   $("t-req").textContent = fmt(d.totals.requests);
-  $("t-in").textContent = fmt(d.totals.input_tokens);
-  $("t-cache").textContent = fmt(d.totals.cached_tokens);
-  $("t-out").textContent = fmt(d.totals.output_tokens);
-  $("t-tot").textContent = fmt(d.totals.total_tokens);
+  setTok($("t-in"), d.totals.input_tokens);
+  setTok($("t-cache"), d.totals.cached_tokens);
+  setTok($("t-out"), d.totals.output_tokens);
+  setTok($("t-tot"), d.totals.total_tokens);
   $("t-cost").textContent = money(d.totals.equivalent_cost ?? d.totals.cost);
   $("t-quota").textContent = fmt(d.totals.quota_requests || 0);
   renderByDay(d.by_day);
@@ -1087,11 +1115,11 @@ async function refreshUsage() {
            `<td>${q ? fmt(q) : '<span class="muted">—</span>'}</td>`;
   };
   $("by-model").innerHTML = d.by_model.map(m =>
-    `<tr><td>${m.model?esc(m.model):t("common.unknown")}</td><td>${fmt(m.requests)}</td><td>${fmt(m.input_tokens)}</td><td>${fmt(m.cached_tokens)}</td><td>${fmt(m.cache_write_tokens)}</td><td>${fmt(m.output_tokens)}</td><td>${fmt(m.total_tokens)}</td>${cell(m)}</tr>`
+    `<tr><td>${m.model?esc(m.model):t("common.unknown")}</td><td>${fmt(m.requests)}</td><td>${tok(m.input_tokens)}</td><td>${tok(m.cached_tokens)}</td><td>${tok(m.cache_write_tokens)}</td><td>${tok(m.output_tokens)}</td><td>${tok(m.total_tokens)}</td>${cell(m)}</tr>`
   ).join("") || `<tr><td colspan="9" class="muted">${t("common.noData")}</td></tr>`;
   $("by-key").innerHTML = (d.by_api_key || []).map(k => {
     const label = keyLabel(k.key_name, k.key);
-    return `<tr><td>${label}</td><td>${fmt(k.requests)}</td><td>${fmt(k.input_tokens)}</td><td>${fmt(k.cached_tokens)}</td><td>${fmt(k.cache_write_tokens)}</td><td>${fmt(k.output_tokens)}</td><td>${fmt(k.total_tokens)}</td>${cell(k)}</tr>`;
+    return `<tr><td>${label}</td><td>${fmt(k.requests)}</td><td>${tok(k.input_tokens)}</td><td>${tok(k.cached_tokens)}</td><td>${tok(k.cache_write_tokens)}</td><td>${tok(k.output_tokens)}</td><td>${tok(k.total_tokens)}</td>${cell(k)}</tr>`;
   }).join("") || `<tr><td colspan="9" class="muted">${t("common.noData")}</td></tr>`;
   refreshRecent();
 }
@@ -1105,37 +1133,48 @@ async function refreshRecent() {
     const time = `${String(dt.getMonth()+1).padStart(2,"0")}-${String(dt.getDate()).padStart(2,"0")} ${String(dt.getHours()).padStart(2,"0")}:${String(dt.getMinutes()).padStart(2,"0")}`;
     const stTag = x.status === 200 ? `<span class="tag tag-ok">${x.status}</span>`
       : `<span class="tag tag-err">${x.status}</span>`;
-    const inCell = x.estimated ? `${fmt(x.input_tokens)} <span class="tag tag-est">${t("tag.est")}</span>` : fmt(x.input_tokens);
+    const inCell = x.estimated ? `${tok(x.input_tokens)} <span class="tag tag-est">${t("tag.est")}</span>` : tok(x.input_tokens);
     // Cache reads and cache writes are separate billable quantities, and both
     // have to be visible: with prompt caching the whole context lands in one
     // of these two columns, leaving input_tokens at ~2. Showing only reads
     // made a 195k-token cache write look like a request that cost nothing.
-    const cacheCell = x.cached_tokens ? fmt(x.cached_tokens) : `<span class="muted">—</span>`;
-    const writeCell = x.cache_write_tokens ? fmt(x.cache_write_tokens) : `<span class="muted">—</span>`;
+    const cacheCell = x.cached_tokens ? tok(x.cached_tokens) : `<span class="muted">—</span>`;
+    const writeCell = x.cache_write_tokens ? tok(x.cache_write_tokens) : `<span class="muted">—</span>`;
     // A zero here means the upstream billed nothing per token -- the request
     // went against the flat quota instead -- so it reads as "—" rather than
     // "$0.00", which would claim the request was free.
     const costCell = x.equivalent_cost ? money(x.equivalent_cost) : `<span class="muted">—</span>`;
     return `<tr><td>${time}</td><td>${keyLabel(x.key_name, x.api_key)}</td><td>${shortModel(x.model)}</td><td>${esc(x.endpoint)}</td>
-      <td>${inCell}</td><td>${cacheCell}</td><td>${writeCell}</td><td>${fmt(x.output_tokens)}</td><td>${costCell}</td>
+      <td>${inCell}</td><td>${cacheCell}</td><td>${writeCell}</td><td>${tok(x.output_tokens)}</td><td>${costCell}</td>
       <td>${x.streamed ? "✓" : ""}</td><td>${stTag}</td></tr>`;
   }).join("") || `<tr><td colspan="11" class="muted">${t("common.noRecord")}</td></tr>`;
 }
 $("btn-refresh-usage").onclick = refreshUsage;
 
-// 快捷时段:当天=今天;最近N天=今天往前 N-1 天。填入日期框并刷新。
+// 快捷时段:当天=今天;最近N天=今天往前 N 天;本月=本月 1 号到今天;全部=不限日期。
+// 填入日期框、高亮所选按钮并刷新。默认是「本月」。
 function ymd(d) {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 }
-document.querySelectorAll(".btn-range").forEach(b => b.onclick = () => {
-  const days = +b.dataset.days;
+function setRange(b) {
   const to = new Date();
-  const from = new Date();
-  from.setDate(from.getDate() - days);
-  $("from-date").value = ymd(from);
-  $("to-date").value = ymd(to);
-  refreshUsage();
-});
+  let from = new Date();
+  if (b.dataset.range === "all") {
+    $("from-date").value = ""; $("to-date").value = "";
+  } else {
+    if (b.dataset.range === "month") from = new Date(to.getFullYear(), to.getMonth(), 1);
+    else from.setDate(from.getDate() - +b.dataset.days);
+    $("from-date").value = ymd(from);
+    $("to-date").value = ymd(to);
+  }
+  document.querySelectorAll(".btn-range").forEach(x => x.classList.toggle("active", x === b));
+}
+document.querySelectorAll(".btn-range").forEach(b => b.onclick = () => { setRange(b); refreshUsage(); });
+// A hand-picked date no longer matches any preset, so drop the highlight.
+["from-date", "to-date"].forEach(id => $(id).addEventListener("change", () =>
+  document.querySelectorAll(".btn-range").forEach(x => x.classList.remove("active"))));
+// Default view: this month. Runs before boot()'s first refreshUsage().
+setRange(document.querySelector('.btn-range[data-range="month"]'));
 
 // 按模型 / 按 API Key 切换
 document.querySelectorAll(".btn-dim").forEach(b => b.onclick = () => {
