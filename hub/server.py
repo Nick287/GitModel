@@ -10,7 +10,7 @@ OpenAI-compatible (for Codex, OpenAI SDK, curl):
     POST /v1/embeddings
     POST /v1/decisions             (typed decisions, e.g. gpt-6-luna-decisions)
     POST /v1/systemone             (typed decisions, e.g. microsoft-decision-1-1)
-    POST /v1/images/generations    (Copilot image models, else the Azure backend)
+    POST /v1/images/generations    (Copilot image models)
     POST /v1/images/edits
 
 Anthropic-compatible (for Claude Code, Anthropic SDK):
@@ -42,7 +42,6 @@ import httpx
 
 from . import anthropic_adapter as aa
 from . import copilot_client as cc
-from . import image_client as ic
 from . import store
 from .config import get_settings
 
@@ -384,17 +383,7 @@ async def v1_models(request: Request) -> JSONResponse:
     except RuntimeError as e:
         log.error("list_models failed: %s", e)
         raise HTTPException(status_code=502, detail=str(e))
-    payload = _openai_models_payload(models)
-    if ic.is_configured():
-        payload["data"].append(
-            {
-                "id": ic.get_model(),
-                "object": "model",
-                "created": 0,
-                "owned_by": "azure-openai",
-            }
-        )
-    return JSONResponse(payload)
+    return JSONResponse(_openai_models_payload(models))
 
 
 async def _passthrough(
@@ -608,56 +597,51 @@ async def v1_systemone(request: Request) -> Any:
     )
 
 
-async def _is_copilot_image_model(model: Any) -> bool:
-    """True when the upstream lists ``model`` as an image model.
+async def _require_copilot_image_model(model: Any) -> str:
+    """Return ``model`` if the upstream lists it as an image model, else raise.
 
-    Anything else -- no model named, an unknown id, the hub not logged in, or
-    the listing itself failing -- answers False, which leaves the request on
-    the Azure backend exactly as before this routing existed.
+    Copilot is the only image backend, so a request naming anything else has
+    nowhere to go. Say so with a 400 that names the model, rather than letting
+    the upstream answer with an opaque error for a chat model's id.
     """
-    if not isinstance(model, str) or not model or not cc.is_authenticated():
-        return False
+    if not isinstance(model, str) or not model:
+        raise HTTPException(
+            status_code=400,
+            detail="'model' is required: use an image model from GET /v1/models.",
+        )
+    if not cc.is_authenticated():
+        raise HTTPException(status_code=503, detail="Hub not logged in to Copilot")
     try:
-        return await cc.model_type(model) == "image"
-    except Exception as e:  # noqa: BLE001 - routing must not fail the request
-        log.warning("model lookup failed for %s, using Azure image backend: %s", model, e)
-        return False
+        kind = await cc.model_type(model)
+    except cc.NotAuthenticatedError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except (RuntimeError, httpx.HTTPError) as e:
+        log.error("model lookup failed for %s: %s", model, e)
+        raise HTTPException(
+            status_code=502, detail="Could not load the model list to check the model."
+        )
+    if kind != "image":
+        raise HTTPException(
+            status_code=400,
+            detail=f"'{model}' is not an image model; use one whose type is "
+                   "'image' in GET /v1/models.",
+        )
+    return model
 
 
 # =========================================================================== #
-# Image generation endpoints (Copilot image models, else Azure OpenAI gpt-image)
+# Image generation endpoints (Copilot image models)
 # =========================================================================== #
-def _record_image(client_key, model, endpoint, data, status) -> None:
-    """Record a usage row for an image request, reusing the Responses-shaped
-    usage parser (Azure image ``usage`` matches that shape)."""
-    if status == 200 and isinstance(data, dict):
-        i, o, t, cached = _norm_usage(data.get("usage"), responses_shape=True)
-        served = data.get("model")
-    else:
-        i, o, t, cached, served = 0, 0, 0, 0, None
-    _record(client_key=client_key, model=model, served=served,
-            endpoint=endpoint, usage3=(i, o, t), streamed=False,
-            estimated=False, status=status, cached=cached)
-
-
 @app.post("/v1/images/generations")
 async def v1_images_generations(request: Request) -> Any:
     client_key = _check_client_auth(request)
     body = await _json_body(request)
-    if await _is_copilot_image_model(body.get("model")):
-        return await _copilot_buffered(
-            client_key, body.get("model"), "images.generations",
-            lambda: cc.post_json("/v1/images/generations", body),
-            responses_shape=True,
-        )
-    if not ic.is_configured():
-        raise HTTPException(
-            status_code=503, detail="Image backend not configured"
-        )
-    model = body.get("model") or ic.get_model()
-    status, data = await ic.generate(body)
-    _record_image(client_key, model, "images.generations", data, status)
-    return JSONResponse(data, status_code=status)
+    model = await _require_copilot_image_model(body.get("model"))
+    return await _copilot_buffered(
+        client_key, model, "images.generations",
+        lambda: cc.post_json("/v1/images/generations", body),
+        responses_shape=True,
+    )
 
 
 @app.post("/v1/images/edits")
@@ -681,20 +665,12 @@ async def v1_images_edits(request: Request) -> Any:
             )
         else:
             data[field] = value
-    if await _is_copilot_image_model(data.get("model")):
-        return await _copilot_buffered(
-            client_key, data.get("model"), "images.edits",
-            lambda: cc.post_multipart("/v1/images/edits", data, files),
-            responses_shape=True,
-        )
-    if not ic.is_configured():
-        raise HTTPException(
-            status_code=503, detail="Image backend not configured"
-        )
-    model = data.get("model") or ic.get_model()
-    status, resp = await ic.edit(data, files)
-    _record_image(client_key, model, "images.edits", resp, status)
-    return JSONResponse(resp, status_code=status)
+    model = await _require_copilot_image_model(data.get("model"))
+    return await _copilot_buffered(
+        client_key, model, "images.edits",
+        lambda: cc.post_multipart("/v1/images/edits", data, files),
+        responses_shape=True,
+    )
 
 
 # =========================================================================== #
@@ -1010,16 +986,10 @@ async def api_change_password(
 async def api_get_settings(x_admin_token: str | None = Header(default=None)) -> Any:
     _check_admin(x_admin_token)
     s = get_settings()
-    img = store.get_image_config()
     return {
         "require_auth": store.get_require_auth(s.require_auth),
         "expose_copilot_usage": store.get_expose_copilot_usage(),
         "pricing": store.get_pricing(),
-        "image": {
-            "endpoint": img.get("endpoint", ""),
-            "model": img.get("model", "") or ic.DEFAULT_IMAGE_MODEL,
-            "configured": bool(img.get("endpoint") and img.get("api_key")),
-        },
     }
 
 
@@ -1035,22 +1005,11 @@ async def api_set_settings(
         store.set_expose_copilot_usage(bool(body["expose_copilot_usage"]))
     if "pricing" in body and isinstance(body["pricing"], dict):
         store.set_pricing(body["pricing"])
-    if "image" in body and isinstance(body["image"], dict):
-        img = body["image"]
-        store.set_image_config(
-            img.get("endpoint"), img.get("api_key"), img.get("model")
-        )
     s = get_settings()
-    img = store.get_image_config()
     return {
         "require_auth": store.get_require_auth(s.require_auth),
         "expose_copilot_usage": store.get_expose_copilot_usage(),
         "pricing": store.get_pricing(),
-        "image": {
-            "endpoint": img.get("endpoint", ""),
-            "model": img.get("model", "") or ic.DEFAULT_IMAGE_MODEL,
-            "configured": bool(img.get("endpoint") and img.get("api_key")),
-        },
     }
 
 
@@ -1139,10 +1098,6 @@ async def api_models(x_admin_token: str | None = Header(default=None)) -> Any:
         }
         for m in models
     ]
-    if ic.is_configured():
-        chat_models.append(
-            {"id": ic.get_model(), "vendor": "azure-openai", "type": "image"}
-        )
     return {"data": chat_models}
 
 

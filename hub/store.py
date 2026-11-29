@@ -94,6 +94,13 @@ CREATE INDEX IF NOT EXISTS idx_usage_v2_model ON usage_v2(model);
 # equivalent cost and quota counts.
 USAGE_TABLE = "usage_v2"
 
+# Endpoints whose upstream responses carry no `copilot_usage` block (verified
+# against the live upstream for embeddings and decisions; systemone is the
+# same decision family). Their nano_aiu = 0 means "not reported", so they must
+# not be counted as quota-billed requests. Values match server.py's
+# `endpoint=` labels.
+NO_BILLING_ENDPOINTS = ("embeddings", "decisions", "systemone")
+
 
 @contextmanager
 def _conn() -> Iterator[sqlite3.Connection]:
@@ -112,6 +119,9 @@ def init_db() -> None:
     with _conn() as c:
         c.executescript(_SCHEMA)
         _migrate(c)
+        # The Azure image backend is gone; drop its saved config so the API
+        # key it held doesn't linger unused in the database.
+        c.execute("DELETE FROM kv WHERE key='image_config'")
 
 
 def _migrate(c: sqlite3.Connection) -> None:
@@ -237,49 +247,6 @@ def set_expose_copilot_usage(enabled: bool) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Azure image backend config (endpoint / api key / default model) — JSON blob
-# --------------------------------------------------------------------------- #
-def get_image_config() -> dict[str, str]:
-    """Return the saved Azure image backend config (any field may be empty)."""
-    import json
-
-    raw = get_setting("image_config")
-    if raw:
-        try:
-            cfg = json.loads(raw)
-            if isinstance(cfg, dict):
-                return {
-                    "endpoint": str(cfg.get("endpoint") or ""),
-                    "api_key": str(cfg.get("api_key") or ""),
-                    "model": str(cfg.get("model") or ""),
-                }
-        except (ValueError, TypeError):
-            pass
-    return {"endpoint": "", "api_key": "", "model": ""}
-
-
-def set_image_config(
-    endpoint: str | None, api_key: str | None, model: str | None
-) -> dict[str, str]:
-    """Persist the Azure image backend config.
-
-    A blank/None ``api_key`` preserves the previously stored key, so the portal
-    never has to re-echo the secret back to the browser to keep it.
-    """
-    import json
-
-    current = get_image_config()
-    new_key = (api_key or "").strip()
-    cfg = {
-        "endpoint": (endpoint or "").strip(),
-        "api_key": new_key or current.get("api_key", ""),
-        "model": (model or "").strip(),
-    }
-    set_setting("image_config", json.dumps(cfg))
-    return cfg
-
-
-# --------------------------------------------------------------------------- #
 # Pricing (USD per 1M tokens, split input / output) — used for cost estimates
 # --------------------------------------------------------------------------- #
 # Public list prices (USD per 1M tokens), used ONLY as a fallback for requests
@@ -331,7 +298,9 @@ DEFAULT_PRICING: dict[str, dict[str, float]] = {
     # --- Others (measured) ---
     "grok-4.5": {"input": 2.0, "output": 6.0, "cache_read": 0.5},
     "mai-code-1-flash-picker": {"input": 0.75, "output": 4.5},
-    # Azure OpenAI image model (token-based; image output tokens dominate).
+    # Former Azure OpenAI image backend. No longer served, but its historical
+    # usage rows carry nano_aiu = 0 and are priced from here; dropping the
+    # entry would zero their equivalent cost in past date ranges.
     "gpt-image-2": {"input": 5.0, "output": 40.0},
 }
 
@@ -568,12 +537,17 @@ def usage_summary(since: float | None, until: float | None) -> dict[str, Any]:
     # Because this reads usage_v2 only, nano_aiu = 0 has exactly one meaning --
     # the upstream priced the request at zero, i.e. a quota-billed model. (In
     # the legacy `usage` table it could also mean "not collected yet", which is
-    # precisely why that table is not read here.) The one remaining exclusion
-    # is failed requests: they carry nano_aiu = 0 but consumed no quota, so
-    # status must be 2xx or every 400 would inflate the count.
+    # precisely why that table is not read here.) Two exclusions remain for
+    # the quota count. Failed requests carry nano_aiu = 0 but consumed no
+    # quota, so status must be 2xx or every 400 would inflate the count. And
+    # the NO_BILLING_ENDPOINTS rows never carry a billing block at all, so
+    # their 0 means "not reported", not "quota-billed"; they still reach the
+    # fallback columns, so a price set for one of those models is honoured.
+    nb = ", ".join(f"'{e}'" for e in NO_BILLING_ENDPOINTS)
     fb = (
         "COALESCE(SUM(nano_aiu),0) AS nano_aiu, "
         "COALESCE(SUM(CASE WHEN nano_aiu=0 AND status>=200 AND status<300 "
+        f"AND endpoint NOT IN ({nb}) "
         "THEN 1 ELSE 0 END),0) AS quota_requests, "
         "COALESCE(SUM(CASE WHEN nano_aiu=0 THEN input_tokens ELSE 0 END),0) AS fb_input_tokens, "
         "COALESCE(SUM(CASE WHEN nano_aiu=0 THEN output_tokens ELSE 0 END),0) AS fb_output_tokens, "
@@ -583,6 +557,7 @@ def usage_summary(since: float | None, until: float | None) -> dict[str, Any]:
     ufb = (
         "COALESCE(SUM(u.nano_aiu),0) AS nano_aiu, "
         "COALESCE(SUM(CASE WHEN u.nano_aiu=0 AND u.status>=200 AND u.status<300 "
+        f"AND u.endpoint NOT IN ({nb}) "
         "THEN 1 ELSE 0 END),0) AS quota_requests, "
         "COALESCE(SUM(CASE WHEN u.nano_aiu=0 THEN u.input_tokens ELSE 0 END),0) AS fb_input_tokens, "
         "COALESCE(SUM(CASE WHEN u.nano_aiu=0 THEN u.output_tokens ELSE 0 END),0) AS fb_output_tokens, "
