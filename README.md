@@ -108,39 +108,76 @@ docker compose up -d --build
 
 ## 🔌 客户端接入
 
-### Codex / OpenAI
+> 以下模型名为撰写时的可用模型，实际以门户「模型」页 / `GET /v1/models` 为准。
+> OpenAI 系模型推荐走 **Responses API**（`/v1/responses`）；Codex 等新客户端只支持这种方式。
+
+### Codex（Responses API）
+
+在 `~/.codex/config.toml` 中添加一个自定义 provider：
+
+```toml
+model_provider = "gitmodel"
+model = "gpt-6.1-sol"
+
+[model_providers.gitmodel]
+name = "GitModel Hub"
+base_url = "http://127.0.0.1:8088/v1"
+wire_api = "responses"
+env_key = "GITMODEL_API_KEY"
+requires_openai_auth = false
+```
+
+key 通过环境变量提供，不要写进配置文件：
 
 ```bash
-export OPENAI_BASE_URL="http://127.0.0.1:8088/v1"
-export OPENAI_API_KEY="<门户生成的 key>"   # 关闭鉴权时可任意填
-# 模型: gpt-5.5 / gpt-4.1 / gpt-5.3-codex ...
+export GITMODEL_API_KEY="<门户生成的 key>"
+# 模型: gpt-6.1-sol / gpt-6.2-sol / gpt-5.3-codex ...
 ```
+
+### OpenAI SDK / curl（Responses API）
+
+```bash
+curl http://127.0.0.1:8088/v1/responses \
+  -H "Authorization: Bearer <门户生成的 key>" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-6.1-sol","input":"say ok"}'
+```
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:8088/v1", api_key="<门户生成的 key>")
+print(client.responses.create(model="gpt-6.1-sol", input="say ok").output_text)
+```
+
+`POST /v1/chat/completions` 同样可用，适合只支持 Chat Completions 的旧客户端。
 
 ### Claude Code / Anthropic
 
 ```bash
 export ANTHROPIC_BASE_URL="http://127.0.0.1:8088"
 export ANTHROPIC_AUTH_TOKEN="<门户生成的 key>"
-# 模型: claude-sonnet-4.6 / claude-opus-4.7 ...
+# 模型: claude-opus-5.5 / claude-sonnet-5.5 / claude-haiku-5.5 ...
 ```
 
-### Google Gemini（OpenAI 兼容）
+### Google Gemini（Chat Completions）
+
+Gemini **只支持** `/v1/chat/completions`，调用 `/v1/responses` 会返回 `400`：
 
 ```bash
-export OPENAI_BASE_URL="http://127.0.0.1:8088/v1"
-export OPENAI_API_KEY="<门户生成的 key>"
-# 模型: gemini-2.5-pro / gemini-3-flash-preview / gemini-3.1-pro-preview / gemini-3.5-flash
+curl http://127.0.0.1:8088/v1/chat/completions \
+  -H "Authorization: Bearer <门户生成的 key>" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gemini-3.8-flash","max_tokens":2048,"messages":[{"role":"user","content":"say ok"}]}'
+# 模型: gemini-3.8-flash / gemini-4-argon / gemini-4-neon ...
 ```
 
 > **注意**：Gemini 是推理模型，可见输出前会先消耗大量 reasoning token，`max_tokens`
-> 请给大些（如 `2048`），否则容易被推理占满导致输出被截断。建议走上面的
-> **OpenAI 兼容端点**（`/v1/chat/completions`），路径最直接。
+> 请给大些（如 `2048`），否则容易被推理占满导致输出被截断。
 
-> **模型名兼容**：直接传 Copilot 的 slug（如 `claude-sonnet-4.6`）即可；也支持官方
-> Anthropic 模型 ID（如 `claude-3-5-sonnet-20241022`、`claude-sonnet-4-5-20250929`），
+> **模型名兼容**：直接传 Copilot 的 slug（如 `claude-sonnet-5.5`）即可；也支持部分官方
+> Anthropic 模型 ID 与别名（如 `claude-sonnet-latest`、`claude-3-5-haiku-20241022`），
 > 网关会自动映射到对应的 Copilot slug，未识别的名字按原样透传。映射表见
-> `hub/anthropic_adapter.py` 的 `MODEL_ALIASES`。实际可用的模型 ID 以门户
-> 「可用模型列表」/ `GET /api/models` 为准。
+> `hub/anthropic_adapter.py` 的 `MODEL_ALIASES`。
 >
 > **图片输入（多模态）** 已支持：网关在检测到图片内容时自动附加
 > `Copilot-Vision-Request: true` 头。
