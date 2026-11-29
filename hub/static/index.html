@@ -94,11 +94,11 @@
   button.danger:hover { background:rgba(248,81,73,.12); filter:none; box-shadow:none; }
   button:disabled { opacity:.45; cursor:not-allowed; filter:none; box-shadow:none; transform:none; }
 
-  input {
+  input, select {
     background:var(--bg2); border:1px solid var(--border2); color:var(--fg);
     padding:9px 12px; border-radius:8px; font-size:13px; transition:border-color .15s, box-shadow .15s;
   }
-  input:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(56,139,253,.2); }
+  input:focus, select:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(56,139,253,.2); }
   input::placeholder { color:#5a6470; }
 
   code { background:var(--bg2); padding:2px 6px; border-radius:5px; border:1px solid var(--border); font-size:12px; }
@@ -122,6 +122,18 @@
   tbody tr { transition:background .12s; }
   tbody tr:hover { background:rgba(56,139,253,.05); }
   tbody tr:last-child td { border-bottom:none; }
+
+  /* Model list: sortable headers and vendor group rows */
+  th.sortable { cursor:pointer; user-select:none; }
+  th.sortable:hover { color:var(--fg); }
+  th.sortable.sorted { color:var(--accent); }
+  th.sortable .sort-ind { display:inline-block; width:1em; margin-left:4px; }
+  tr.group-row td {
+    background:var(--panel2); color:var(--fg); font-weight:600; font-size:12px;
+    letter-spacing:.3px; padding:7px 12px;
+  }
+  tr.group-row:hover { background:none; }
+  tr.group-row .muted { font-weight:400; margin-left:6px; }
 
   .muted { color:var(--muted); font-size:13px; }
 
@@ -292,16 +304,29 @@
     </div>
     <div class="card">
       <h2 data-i18n="dash.examplesTitle">客户端接入示例</h2>
-      <div class="code-head"><span class="muted">OpenAI / Codex</span>
+      <p class="muted" style="margin:0 0 4px" data-i18n="ex.intro">模型名以「模型」页为准；OpenAI 系模型推荐走 Responses API（/v1/responses）。</p>
+      <div class="code-head"><span class="muted" data-i18n="ex.codexLabel">Codex（Responses API）</span>
+        <button class="ghost btn-copy" data-copy="ex-codex" data-i18n="btn.copy">复制</button></div>
+      <pre><code id="ex-codex"></code></pre>
+      <div class="code-head"><span class="muted" data-i18n="ex.openaiLabel">OpenAI SDK / curl（Responses API）</span>
         <button class="ghost btn-copy" data-copy="ex-openai" data-i18n="btn.copy">复制</button></div>
       <pre><code id="ex-openai"></code></pre>
       <div class="code-head"><span class="muted" data-i18n="ex.claudeLabel">Claude Code（Anthropic）</span>
         <button class="ghost btn-copy" data-copy="ex-anthropic" data-i18n="btn.copy">复制</button></div>
       <pre><code id="ex-anthropic"></code></pre>
-      <div class="code-head"><span class="muted" data-i18n="ex.geminiLabel">Google Gemini（OpenAI 兼容）</span>
+      <div class="code-head"><span class="muted" data-i18n="ex.geminiLabel">Google Gemini（Chat Completions）</span>
         <button class="ghost btn-copy" data-copy="ex-gemini" data-i18n="btn.copy">复制</button></div>
       <pre><code id="ex-gemini"></code></pre>
-      <div class="code-head"><span class="muted" data-i18n="ex.imageLabel">图片生成（Azure GPT Image）</span>
+      <div class="code-head"><span class="muted" data-i18n="ex.embeddingLabel">Embedding</span>
+        <button class="ghost btn-copy" data-copy="ex-embedding" data-i18n="btn.copy">复制</button></div>
+      <pre><code id="ex-embedding"></code></pre>
+      <div class="code-head"><span class="muted" data-i18n="ex.decisionsLabel">决策模型（/v1/decisions）</span>
+        <button class="ghost btn-copy" data-copy="ex-decisions" data-i18n="btn.copy">复制</button></div>
+      <pre><code id="ex-decisions"></code></pre>
+      <div class="code-head"><span class="muted" data-i18n="ex.systemoneLabel">决策模型（/v1/systemone）</span>
+        <button class="ghost btn-copy" data-copy="ex-systemone" data-i18n="btn.copy">复制</button></div>
+      <pre><code id="ex-systemone"></code></pre>
+      <div class="code-head"><span class="muted" data-i18n="ex.imageLabel">图片生成（Copilot 图片模型）</span>
         <button class="ghost btn-copy" data-copy="ex-image" data-i18n="btn.copy">复制</button></div>
       <pre><code id="ex-image"></code></pre>
     </div>
@@ -363,8 +388,18 @@
   <section class="tab-panel" id="tab-models">
     <div class="card">
       <h2 data-i18n="models.title">可用模型</h2>
-      <button id="btn-models" class="ghost" data-i18n="models.load">加载模型列表</button>
-      <table style="margin-top:12px"><thead><tr><th data-i18n="th.id">ID</th><th data-i18n="th.vendor">厂商</th><th data-i18n="th.type">类型</th></tr></thead>
+      <div class="row">
+        <button id="btn-models" class="ghost" data-i18n="models.load">加载模型列表</button>
+        <select id="model-vendor-filter" aria-label="vendor"></select>
+        <label class="switch"><input type="checkbox" id="toggle-model-group" checked /><span class="slider"></span></label>
+        <span class="muted" data-i18n="models.groupByVendor">按厂商分组</span>
+        <span id="model-count" class="muted"></span>
+      </div>
+      <table style="margin-top:12px"><thead><tr>
+        <th class="sortable" data-sort="id"><span data-i18n="th.id">ID</span><span class="sort-ind"></span></th>
+        <th class="sortable" data-sort="vendor"><span data-i18n="th.vendor">厂商</span><span class="sort-ind"></span></th>
+        <th class="sortable" data-sort="type"><span data-i18n="th.type">类型</span><span class="sort-ind"></span></th>
+      </tr></thead>
         <tbody id="model-list"></tbody></table>
     </div>
   </section>
@@ -407,34 +442,6 @@
         关闭后会在返回给客户端前移除它，<b>流式与非流式都生效</b>。
         本页的用量与成本统计不受影响 —— 计费在移除之前已经读取完毕。
       </p>
-    </div>
-    <div class="card">
-      <h2 data-i18n="settings.imageTitle">图片生成（Azure GPT Image）</h2>
-      <p class="muted" style="margin:0 0 12px" data-i18n-html="settings.imageNote">
-        配置一个 Azure OpenAI <code>gpt-image</code> 部署，网关即对外暴露
-        <code>/v1/images/generations</code> 与 <code>/v1/images/edits</code>。
-      </p>
-      <div class="row" style="margin-bottom:10px">
-        <label class="muted" style="width:88px" data-i18n="settings.imageEndpoint">Endpoint</label>
-        <input id="img-endpoint" style="flex:1;min-width:280px"
-          placeholder="https://<resource>.services.ai.azure.com/openai/v1/images/generations"
-          data-i18n-ph="settings.imageEndpointPh" />
-      </div>
-      <div class="row" style="margin-bottom:10px">
-        <label class="muted" style="width:88px" data-i18n="settings.imageKey">API Key</label>
-        <input id="img-key" type="password" style="flex:1;min-width:280px"
-          placeholder="Azure API key" data-i18n-ph="settings.imageKeyPh" />
-      </div>
-      <div class="row" style="margin-bottom:10px">
-        <label class="muted" style="width:88px" data-i18n="settings.imageModel">模型</label>
-        <input id="img-model" style="width:200px" placeholder="gpt-image-2" />
-        <span id="img-state" class="badge off" data-i18n="settings.imageNotSet">未配置</span>
-      </div>
-      <div class="row">
-        <button id="btn-save-image" data-i18n="settings.save">保存</button>
-      </div>
-      <p class="muted" style="margin:8px 0 0" data-i18n="settings.imageKeyHint">API Key 留空则保留已保存的值；只需在更换 key 时填写。</p>
-      <p class="err" id="image-msg"></p>
     </div>
     <div class="card">
       <h2 data-i18n="settings.pricingTitle">模型单价（美元 / 百万 token）</h2>
@@ -506,7 +513,16 @@ const I18N = {
     "dash.waitAuth": "等待授权…",
     "dash.examplesTitle": "客户端接入示例",
     "ex.claudeLabel": "Claude Code（Anthropic）",
-    "ex.geminiLabel": "Google Gemini（OpenAI 兼容）",
+    "ex.geminiLabel": "Google Gemini（Chat Completions）",
+    "ex.intro": "模型名以「模型」页为准；OpenAI 系模型推荐走 Responses API（/v1/responses）。",
+    "ex.codexLabel": "Codex（Responses API）",
+    "ex.openaiLabel": "OpenAI SDK / curl（Responses API）",
+    "ex.codexEnvNote": "key 通过环境变量提供，不写进配置文件：",
+    "ex.openaiNote": "也支持 /v1/chat/completions，但 Codex 等新客户端只走 Responses",
+    "ex.decisionsLabel": "决策模型（/v1/decisions）",
+    "ex.decisionsNote": "questions 是数组；返回每个问题的概率（answers[].probability）",
+    "ex.systemoneLabel": "决策模型（/v1/systemone）",
+    "ex.systemoneNote": "输入字段是 state；questions 以问题名为 key，type 为 noul（是/否）/ choice（单选）/ score（打分）",
     "btn.copy": "复制",
     "usage.title": "Token 用量统计",
     "usage.today": "当天",
@@ -555,6 +571,10 @@ const I18N = {
     "th.outRate": "输出单价",
     "models.title": "可用模型",
     "models.load": "加载模型列表",
+    "models.groupByVendor": "按厂商分组",
+    "models.allVendors": "全部厂商",
+    "models.count": "共 {n} 个模型",
+    "models.countFiltered": "{n} / {total} 个模型",
     "keys.title": "客户端 API Key",
     "keys.desc": "给 Codex / Claude Code 用的本地 key。开启「客户端鉴权」后，下游必须带这里的 key。",
     "keys.namePh": "名称，如 codex",
@@ -619,19 +639,11 @@ const I18N = {
     "copy.toast": "已复制到剪贴板",
     "ex.keyPlaceholder": "<API Keys 标签页生成的 key>",
     "ex.modelLabel": "模型",
-    "ex.geminiNote": "Gemini 走 OpenAI 兼容端点最稳；它是推理模型，max_tokens 请给大些",
-    "ex.imageLabel": "图片生成（Azure GPT Image）",
-    "ex.imageNote": "文生图，返回 base64（data[].b64_json）；需先在「设置」配置 Azure 端点与 key",
-    "settings.imageTitle": "图片生成（Azure GPT Image）",
-    "settings.imageNote": '配置一个 Azure OpenAI <code>gpt-image</code> 部署，网关即对外暴露 <code>/v1/images/generations</code> 与 <code>/v1/images/edits</code>。',
-    "settings.imageEndpoint": "Endpoint",
-    "settings.imageEndpointPh": "https://<resource>.services.ai.azure.com/openai/v1/images/generations",
-    "settings.imageKey": "API Key",
-    "settings.imageKeyPh": "Azure API key",
-    "settings.imageModel": "模型",
-    "settings.imageNotSet": "未配置",
-    "settings.imageSet": "已配置",
-    "settings.imageKeyHint": "API Key 留空则保留已保存的值；只需在更换 key 时填写。",
+    "ex.geminiNote": "Gemini 只支持 Chat Completions（/v1/responses 会返回 400）；它是推理模型，max_tokens 请给大些",
+    "ex.embeddingLabel": "Embedding",
+    "ex.embeddingNote": "input 传字符串或数组均可；用量照常计入「用量统计」",
+    "ex.imageLabel": "图片生成（Copilot 图片模型）",
+    "ex.imageNote": "文生图，返回 base64（data[].b64_json）；model 需为「模型」页中类型为 image 的模型",
   },
   en: {
     "login.title": "Admin sign-in",
@@ -662,7 +674,16 @@ const I18N = {
     "dash.waitAuth": "Waiting for authorization…",
     "dash.examplesTitle": "Client integration examples",
     "ex.claudeLabel": "Claude Code (Anthropic)",
-    "ex.geminiLabel": "Google Gemini (OpenAI-compatible)",
+    "ex.geminiLabel": "Google Gemini (Chat Completions)",
+    "ex.intro": "Model names follow the Models tab; OpenAI models are best used via the Responses API (/v1/responses).",
+    "ex.codexLabel": "Codex (Responses API)",
+    "ex.openaiLabel": "OpenAI SDK / curl (Responses API)",
+    "ex.codexEnvNote": "The key comes from an environment variable, not the config file:",
+    "ex.openaiNote": "/v1/chat/completions also works, but newer clients such as Codex only use Responses",
+    "ex.decisionsLabel": "Decision models (/v1/decisions)",
+    "ex.decisionsNote": "questions is an array; each answer carries a probability (answers[].probability)",
+    "ex.systemoneLabel": "Decision models (/v1/systemone)",
+    "ex.systemoneNote": "The input field is state; questions is keyed by name, type is noul (yes/no) / choice / score",
     "btn.copy": "Copy",
     "usage.title": "Token usage",
     "usage.today": "Today",
@@ -711,6 +732,10 @@ const I18N = {
     "th.outRate": "Output rate",
     "models.title": "Available models",
     "models.load": "Load model list",
+    "models.groupByVendor": "Group by vendor",
+    "models.allVendors": "All vendors",
+    "models.count": "{n} models",
+    "models.countFiltered": "{n} / {total} models",
     "keys.title": "Client API keys",
     "keys.desc": "Local keys for Codex / Claude Code. When client auth is on, downstream requests must carry one of these keys.",
     "keys.namePh": "Name, e.g. codex",
@@ -775,19 +800,11 @@ const I18N = {
     "copy.toast": "Copied to clipboard",
     "ex.keyPlaceholder": "<key from the API Keys tab>",
     "ex.modelLabel": "Models",
-    "ex.geminiNote": "Gemini works best via the OpenAI-compatible endpoint; it's a reasoning model, so give max_tokens a large value",
-    "ex.imageLabel": "Image generation (Azure GPT Image)",
-    "ex.imageNote": "Text-to-image, returns base64 (data[].b64_json); configure the Azure endpoint + key in Settings first",
-    "settings.imageTitle": "Image generation (Azure GPT Image)",
-    "settings.imageNote": 'Configure an Azure OpenAI <code>gpt-image</code> deployment and the gateway exposes <code>/v1/images/generations</code> and <code>/v1/images/edits</code>.',
-    "settings.imageEndpoint": "Endpoint",
-    "settings.imageEndpointPh": "https://<resource>.services.ai.azure.com/openai/v1/images/generations",
-    "settings.imageKey": "API Key",
-    "settings.imageKeyPh": "Azure API key",
-    "settings.imageModel": "Model",
-    "settings.imageNotSet": "Not configured",
-    "settings.imageSet": "Configured",
-    "settings.imageKeyHint": "Leave API Key blank to keep the saved value; fill it in only when rotating the key.",
+    "ex.geminiNote": "Gemini only supports Chat Completions (/v1/responses returns 400); it is a reasoning model, so give max_tokens a large value",
+    "ex.embeddingLabel": "Embedding",
+    "ex.embeddingNote": "input can be a string or an array; usage is counted on the Usage tab like any other call",
+    "ex.imageLabel": "Image generation (Copilot image models)",
+    "ex.imageNote": "Text-to-image, returns base64 (data[].b64_json); model must be a type \"image\" model from the Models tab",
   },
 };
 let LANG = localStorage.getItem("hub_lang") || "zh";
@@ -811,11 +828,11 @@ function setLang(lang) {
 }
 function rerenderDynamic() {
   renderExamples();
+  renderModels();
   if (!appInited) return;
   refreshStatus();
   setAuthText(_lastAuth);
   setUsageText(_lastUsage);
-  if (_lastImage) renderImageSettings(_lastImage);
   renderPricing();
   const tab = document.querySelector("nav.tabs button.active");
   const name = tab && tab.dataset.tab;
@@ -1099,10 +1116,99 @@ $("btn-models").onclick = async () => {
     return;
   }
   const d = await r.json();
-  $("model-list").innerHTML = d.data.map(m =>
-    `<tr><td><code>${m.id}</code></td><td>${m.vendor||""}</td><td>${m.type||""}</td></tr>`
-  ).join("");
+  _models = d.data || [];
+  renderModels();
 };
+
+// Sort/group/filter preferences survive reloads; the list itself is fetched
+// on demand, so only the view state is persisted.
+let _models = null;
+const _modelView = Object.assign(
+  { key: "vendor", dir: 1, group: true, vendor: "" },
+  JSON.parse(localStorage.getItem("hub_model_view") || "{}")
+);
+function saveModelView() { localStorage.setItem("hub_model_view", JSON.stringify(_modelView)); }
+
+// Natural order, so "gpt-4.1" sorts before "gpt-4o" and "claude-3.7" before
+// "claude-sonnet-4". Missing values always sink to the bottom, whichever way
+// the column is sorted, so the direction is applied here rather than after.
+const _collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+function cmpField(a, b, dir = 1) {
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  return _collator.compare(a, b) * dir;
+}
+// Option value for "no vendor"; "" already means "all vendors".
+const NO_VENDOR = "__none__";
+
+function renderModels() {
+  // Header indicators reflect the view even before the list is loaded.
+  document.querySelectorAll("#tab-models th.sortable").forEach(th => {
+    const on = th.dataset.sort === _modelView.key;
+    th.classList.toggle("sorted", on);
+    th.querySelector(".sort-ind").textContent = on ? (_modelView.dir > 0 ? "▲" : "▼") : "";
+  });
+  $("toggle-model-group").checked = _modelView.group;
+
+  const sel = $("model-vendor-filter");
+  const vkey = m => m.vendor || NO_VENDOR;
+  const vendors = _models ? [...new Set(_models.map(vkey))].sort((a, b) =>
+    cmpField(a === NO_VENDOR ? "" : a, b === NO_VENDOR ? "" : b)) : [];
+  // A vendor remembered from a previous session may be gone upstream.
+  if (_models && _modelView.vendor && !vendors.includes(_modelView.vendor)) _modelView.vendor = "";
+  sel.innerHTML = `<option value="">${esc(t("models.allVendors"))}</option>` +
+    vendors.map(v => `<option value="${esc(v)}">${esc(v === NO_VENDOR ? t("common.unknown") : v)}</option>`).join("");
+  sel.value = _modelView.vendor;
+  sel.style.display = _models ? "" : "none";
+
+  if (!_models) { $("model-count").textContent = ""; return; }
+
+  const { key, dir, group, vendor } = _modelView;
+  const list = _models
+    .filter(m => !vendor || vkey(m) === vendor)
+    .sort((a, b) => {
+      // When grouped, vendor is the outer order; its direction follows the
+      // vendor column only if that is the one being sorted.
+      if (group) {
+        const g = cmpField(a.vendor, b.vendor, key === "vendor" ? dir : 1);
+        if (g) return g;
+      }
+      return cmpField(a[key], b[key], dir) || cmpField(a.id, b.id);
+    });
+
+  $("model-count").textContent = list.length === _models.length
+    ? t("models.count", { n: list.length })
+    : t("models.countFiltered", { n: list.length, total: _models.length });
+
+  const row = m => `<tr><td><code>${esc(m.id)}</code></td><td>${esc(m.vendor || "")}</td><td>${esc(m.type || "")}</td></tr>`;
+  if (!group) { $("model-list").innerHTML = list.map(row).join(""); return; }
+
+  const counts = {};
+  list.forEach(m => { const v = m.vendor || ""; counts[v] = (counts[v] || 0) + 1; });
+  let html = "", last = null;
+  for (const m of list) {
+    const v = m.vendor || "";
+    if (v !== last) {
+      html += `<tr class="group-row"><td colspan="3">${v ? esc(v) : esc(t("common.unknown"))}<span class="muted">${counts[v]}</span></td></tr>`;
+      last = v;
+    }
+    html += row(m);
+  }
+  $("model-list").innerHTML = html;
+}
+
+document.querySelectorAll("#tab-models th.sortable").forEach(th => {
+  th.onclick = () => {
+    const k = th.dataset.sort;
+    if (_modelView.key === k) _modelView.dir = -_modelView.dir;
+    else { _modelView.key = k; _modelView.dir = 1; }
+    saveModelView(); renderModels();
+  };
+});
+$("toggle-model-group").onchange = e => { _modelView.group = e.target.checked; saveModelView(); renderModels(); };
+$("model-vendor-filter").onchange = e => { _modelView.vendor = e.target.value; saveModelView(); renderModels(); };
+renderModels();
 
 // ---------- Keys ----------
 async function refreshKeys() {
@@ -1129,7 +1235,6 @@ $("btn-create-key").onclick = async () => {
 
 // ---------- Settings ----------
 let PRICING = {};
-let _lastImage = null;
 async function loadSettings() {
   const r = await api("/api/settings"); if (!r.ok) return;
   const d = await r.json();
@@ -1142,32 +1247,7 @@ async function loadSettings() {
   setUsageText(expose);
   PRICING = d.pricing || {};
   renderPricing();
-  if (d.image) renderImageSettings(d.image);
 }
-function renderImageSettings(img) {
-  _lastImage = img;
-  $("img-endpoint").value = img.endpoint || "";
-  $("img-model").value = img.model || "";
-  $("img-key").value = "";
-  $("img-key").placeholder = img.configured ? t("settings.imageSet") : t("settings.imageKeyPh");
-  const st = $("img-state");
-  st.textContent = img.configured ? t("settings.imageSet") : t("settings.imageNotSet");
-  st.className = "badge " + (img.configured ? "on" : "off");
-}
-$("btn-save-image").onclick = async () => {
-  $("image-msg").textContent = "";
-  const payload = { image: {
-    endpoint: $("img-endpoint").value.trim(),
-    api_key: $("img-key").value,
-    model: $("img-model").value.trim(),
-  } };
-  const r = await api("/api/settings", { method:"POST", body: JSON.stringify(payload) });
-  if (r.ok) {
-    const d = await r.json();
-    if (d.image) renderImageSettings(d.image);
-    $("image-msg").style.color = "var(--green)"; $("image-msg").textContent = t("common.saved");
-  } else { $("image-msg").style.color = "var(--red)"; $("image-msg").textContent = t("common.saveFail"); }
-};
 let _lastAuth = false;
 let _lastUsage = true;
 function setAuthText(on) { _lastAuth = !!on; $("auth-text").textContent = on ? t("settings.authOn") : t("settings.authOff"); }
@@ -1233,28 +1313,73 @@ const base = location.origin;
 function renderExamples() {
   const K = t("ex.keyPlaceholder");
   const M = t("ex.modelLabel");
+  $("ex-codex").textContent =
+`# ~/.codex/config.toml
+model_provider = "gitmodel"
+model = "gpt-6.1-sol"
+
+[model_providers.gitmodel]
+name = "GitModel Hub"
+base_url = "${base}/v1"
+wire_api = "responses"
+env_key = "GITMODEL_API_KEY"
+requires_openai_auth = false
+
+# ${t("ex.codexEnvNote")}
+# export GITMODEL_API_KEY="${K}"
+# ${M}: gpt-6.1-sol / gpt-6.2-sol / gpt-5.3-codex`;
   $("ex-openai").textContent =
-`export OPENAI_BASE_URL="${base}/v1"
-export OPENAI_API_KEY="${K}"
-# ${M}: gpt-5.5 / gpt-4.1 / gpt-5.3-codex`;
+`curl ${base}/v1/responses \\
+  -H "Authorization: Bearer ${K}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"gpt-6.1-sol","input":"say ok"}'
+
+# OpenAI SDK: base_url="${base}/v1", api_key="${K}"
+# client.responses.create(model="gpt-6.1-sol", input="say ok")
+# ${t("ex.openaiNote")}`;
   $("ex-anthropic").textContent =
 `export ANTHROPIC_BASE_URL="${base}"
 export ANTHROPIC_AUTH_TOKEN="${K}"
-# ${M}: claude-sonnet-4.6 / claude-opus-4.7`;
+# ${M}: claude-opus-5.5 / claude-sonnet-5.5 / claude-haiku-5.5`;
   $("ex-gemini").textContent =
 `# ${t("ex.geminiNote")}
 curl ${base}/v1/chat/completions \\
   -H "Authorization: Bearer ${K}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"gemini-2.5-pro","max_tokens":2048,"messages":[{"role":"user","content":"say ok"}]}'
-# ${M}: gemini-2.5-pro / gemini-3-flash-preview / gemini-3.1-pro-preview / gemini-3.5-flash`;
+  -d '{"model":"gemini-3.8-flash","max_tokens":2048,"messages":[{"role":"user","content":"say ok"}]}'
+# ${M}: gemini-3.8-flash / gemini-4-argon / gemini-4-neon`;
+  $("ex-embedding").textContent =
+`# ${t("ex.embeddingNote")}
+curl ${base}/v1/embeddings \\
+  -H "Authorization: Bearer ${K}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"text-embedding-3-small","input":"hello"}'`;
+  $("ex-decisions").textContent =
+`# ${t("ex.decisionsNote")}
+curl ${base}/v1/decisions \\
+  -H "Authorization: Bearer ${K}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"gpt-6-luna-decisions",
+       "input":"I am furious, the build broke again!",
+       "questions":[{"type":"predicate","name":"angry","instructions":"Is the author angry?"}]}'`;
+  $("ex-systemone").textContent =
+`# ${t("ex.systemoneNote")}
+curl ${base}/v1/systemone \\
+  -H "Authorization: Bearer ${K}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"microsoft-decision-1-1",
+       "state":"Checkout is down again. This is my third request.",
+       "questions":{
+         "team":{"type":"choice","instructions":"Which team should handle this?",
+                 "criteria":{"billing":"Charges and refunds","engineering":"Bugs and outages","support":"How-to questions"}},
+         "severity":{"type":"score","instructions":"How severe is this?","criteria":["Cosmetic","Minor","Major","Critical"]},
+         "repeat_contact":{"type":"noul","instructions":"Has the customer contacted support before?"}}}'`;
   $("ex-image").textContent =
 `# ${t("ex.imageNote")}
 curl ${base}/v1/images/generations \\
   -H "Authorization: Bearer ${K}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"gpt-image-2","prompt":"a tiny red cube on white","size":"1024x1024"}'
-# ${M}: gpt-image-2`;
+  -d '{"model":"gpt-image-2.5-flare","prompt":"a tiny red cube on white","size":"1024x1024"}'`;
 }
 
 // ---------- Copy buttons ----------

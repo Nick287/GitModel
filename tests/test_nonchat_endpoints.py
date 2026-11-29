@@ -2,7 +2,7 @@
 
 The upstream is replaced by fakes on ``hub.copilot_client``, so these check
 what the hub itself decides: which upstream path a request is sent to, how an
-image request is routed between Copilot and the Azure backend, what gets
+image request is checked against the upstream model list, what gets
 recorded, and how upstream failures are mirrored.
 """
 import os
@@ -18,7 +18,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hub import copilot_client as cc
-from hub import image_client as ic
 from hub import server, store
 
 # The app creates its tables in a startup hook, which a TestClient only runs
@@ -59,7 +58,6 @@ def hub(monkeypatch):
     monkeypatch.setattr(cc, "list_models", list_models)
     monkeypatch.setattr(store, "record_usage", lambda **kw: records.append(kw))
     monkeypatch.setattr(store, "get_expose_copilot_usage", lambda: False)
-    monkeypatch.setattr(ic, "is_configured", lambda: False)
     cc._model_types.clear()
 
     class Hub:
@@ -201,33 +199,32 @@ def test_copilot_image_model_is_generated_upstream(hub):
     assert (rec["input_tokens"], rec["output_tokens"], rec["total_tokens"]) == (12, 196, 208)
 
 
-@pytest.mark.parametrize("model", ["gpt-image-2", None, "gpt-4.1"])
-def test_other_image_requests_stay_on_azure_backend(hub, monkeypatch, model):
-    sent: list[dict] = []
+@pytest.mark.parametrize("model", ["gpt-image-2", "gpt-4.1"])
+def test_non_copilot_image_model_is_400(hub, model):
+    r = hub.client.post("/v1/images/generations", json={"model": model, "prompt": "x"})
+    assert r.status_code == 400
+    assert model in r.json()["detail"]
+    assert hub.calls == []
+    assert hub.records == []
 
-    async def generate(payload):
-        sent.append(payload)
-        return 200, {"data": [{"b64_json": "AZ"}], "usage": {"input_tokens": 1, "output_tokens": 2}}
 
-    monkeypatch.setattr(ic, "is_configured", lambda: True)
-    monkeypatch.setattr(ic, "generate", generate)
-    body = {"prompt": "a cube"}
-    if model:
-        body["model"] = model
-    r = hub.client.post("/v1/images/generations", json=body)
-    assert r.status_code == 200
-    assert r.json()["data"][0]["b64_json"] == "AZ"
-    assert sent == [body]
+def test_image_request_without_model_is_400(hub):
+    r = hub.client.post("/v1/images/generations", json={"prompt": "x"})
+    assert r.status_code == 400
     assert hub.calls == []
 
 
-def test_non_copilot_image_model_without_azure_backend_is_503(hub):
-    r = hub.client.post("/v1/images/generations", json={"model": "gpt-image-2", "prompt": "x"})
-    assert r.status_code == 503
-    assert hub.calls == []
+def test_image_edit_with_non_image_model_is_400(hub):
+    r = hub.client.post(
+        "/v1/images/edits",
+        data={"model": "gpt-4.1", "prompt": "x"},
+        files={"image": ("in.png", b"\x89PNG", "image/png")},
+    )
+    assert r.status_code == 400
+    assert hub.multipart == []
 
 
-def test_model_listing_failure_falls_back_to_azure_backend(hub, monkeypatch):
+def test_model_listing_failure_is_502(hub, monkeypatch):
     async def broken():
         raise RuntimeError("listing down")
 
@@ -235,7 +232,7 @@ def test_model_listing_failure_falls_back_to_azure_backend(hub, monkeypatch):
     r = hub.client.post(
         "/v1/images/generations", json={"model": "gpt-image-2.5-flare", "prompt": "x"}
     )
-    assert r.status_code == 503  # Azure backend not configured in this fixture
+    assert r.status_code == 502
     assert hub.calls == []
 
 
@@ -266,3 +263,23 @@ def test_model_types_are_cached_between_requests(hub, monkeypatch):
     for _ in range(3):
         hub.client.post("/v1/images/generations", json={"model": "gpt-image-2.5-flare", "prompt": "x"})
     assert count["n"] == 1
+
+
+def test_unbilled_endpoints_are_not_counted_as_quota_requests():
+    """Embeddings and decision responses carry no copilot_usage block, so their
+    nano_aiu = 0 means "not reported" -- unlike a zero-rate chat model, they
+    must not be counted against the premium-request quota."""
+    import time
+
+    since = time.time() - 1
+    common = dict(api_key=None, served_model=None, input_tokens=5, output_tokens=1,
+                  total_tokens=6, streamed=False, estimated=False, nano_aiu=0)
+    store.record_usage(model="gpt-4.1", endpoint="chat.completions", **common)
+    for ep in store.NO_BILLING_ENDPOINTS:
+        store.record_usage(model="text-embedding-3-small", endpoint=ep, **common)
+    data = store.usage_summary_with_cost(since, None)
+    assert data["totals"]["requests"] == 1 + len(store.NO_BILLING_ENDPOINTS)
+    assert data["totals"]["quota_requests"] == 1
+    by_model = {r["model"]: r for r in data["by_model"]}
+    assert by_model["text-embedding-3-small"]["quota_requests"] == 0
+    assert by_model["text-embedding-3-small"]["input_tokens"] == 5 * len(store.NO_BILLING_ENDPOINTS)

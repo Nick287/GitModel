@@ -164,45 +164,70 @@ curl http://127.0.0.1:8088/v1/embeddings \
 
 `input` 传字符串或数组均可。用量照常计入门户统计。
 
-### 图片生成（Azure GPT Image）
+两个决策接口的**请求格式不同**，不能混用：
 
-网关可挂一个 **Azure OpenAI `gpt-image`** 部署作为图片后端，对外暴露 OpenAI 兼容的
-`POST /v1/images/generations`（文生图）与 `POST /v1/images/edits`（图生图 / 局部重绘）。
+**`/v1/decisions`（`gpt-6-luna-decisions`）**：`input` 是文本，`questions` 是**数组**，
+每项需要 `type`、`name`、`instructions`：
 
-`model` 是上游列出的图片模型（如 `gpt-image-2.5-flare`）时，请求直接走 Copilot，无需下面的
-Azure 配置；其他情况（包括不传 `model`）走 Azure 后端。
+```bash
+curl http://127.0.0.1:8088/v1/decisions \
+  -H "Authorization: Bearer <门户生成的 key>" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-6-luna-decisions","input":"I am furious, the build broke again!",
+       "questions":[{"type":"predicate","name":"angry","instructions":"Is the author angry?"}]}'
+# → {"answers":[{"type":"predicate","name":"angry","probability":1.0}], "usage":{...}}
+```
 
-先在门户 **「设置 → 图片生成」** 填入 Azure 的 **Endpoint** 与 **API Key**（保存在本地
-`db/` 的 SQLite，不写入代码 / 环境变量；endpoint 填完整的
-`.../openai/v1/images/generations` 或裸的 `.../openai/v1` 均可），然后：
+**`/v1/systemone`（`microsoft-decision-1-1`）**：输入字段叫 `state`（文本或 JSON 对象），
+`questions` 是**以问题名为 key 的对象**，`type` 取 `noul`（是/否概率）、`choice`（单选）、
+`score`（有序打分）。格式与 [微软官方文档](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision) 一致：
+
+```bash
+curl http://127.0.0.1:8088/v1/systemone \
+  -H "Authorization: Bearer <门户生成的 key>" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"microsoft-decision-1-1",
+       "state":"Checkout is down again. This is my third request.",
+       "questions":{
+         "team":{"type":"choice","instructions":"Which team should handle this?",
+                 "criteria":{"billing":"Charges and refunds","engineering":"Bugs and outages","support":"How-to questions"}},
+         "severity":{"type":"score","instructions":"How severe is this?","criteria":["Cosmetic","Minor","Major","Critical"]},
+         "repeat_contact":{"type":"noul","instructions":"Has the customer contacted support before?"}}}'
+# → {"answers":{"team":{"choice":"engineering",...},"severity":{"score":2.83,...},"repeat_contact":{"noul":0.99}}, "usage":{...}}
+```
+
+> **计费说明**：embedding 与两个决策接口的上游响应**不带** `copilot_usage`，网关照常记录 token
+> 用量，但不把它们计入「配额请求」，等价成本默认为 0（可在价格表里为这些模型设置单价）。
+
+### 图片生成（Copilot 图片模型）
+
+图片接口直接使用 Copilot 上游的图片模型，**无需任何额外配置**：
+
+- `POST /v1/images/generations`：文生图（JSON）
+- `POST /v1/images/edits`：图生图 / 局部重绘（`multipart/form-data`，上传 `image`、可选 `mask`，加上 `prompt` 等字段）
 
 ```bash
 curl http://127.0.0.1:8088/v1/images/generations \
   -H "Authorization: Bearer <门户生成的 key>" \
   -H "Content-Type: application/json" \
-  -d '{"model":"gpt-image-2","prompt":"a tiny red cube on white","size":"1024x1024"}'
+  -d '{"model":"gpt-image-2.5-flare","prompt":"a tiny red cube on white","size":"1024x1024"}'
 ```
 
-- **模型**：`gpt-image-2`
-- **常用参数**：`prompt`（必填）、`n`、`size`（宽高均需被 16 整除，如 `1024x1024` /
-  `1536x1024` / `1024x1536` / `auto`）、`quality`（`low` / `medium` / `high` / `auto`）、
-  `output_format`（`png` / `jpeg`）、`background`（`transparent` / `opaque` / `auto`）、
-  `output_compression`（jpeg，0–100）
-- **返回**：始终是 base64（`data[].b64_json`，无 `url` 模式）；自带 `usage`
-  （`input_tokens` / `output_tokens` / `total_tokens`），用量与费用照常计入门户统计
-- **图生图 / 局部重绘**：`/v1/images/edits` 用 `multipart/form-data` 上传
-  `image`（及可选 `mask`）+ `prompt` 等字段
-
-> **限速**：Azure S0 套餐对 `gpt-image` 限速很严（约每 50 秒 1 次），超限会原样返回
-> `429`，请自行控制调用频率。
+- **模型**：必须是上游列为图片模型的 ID，即门户「模型」页中类型为 `image` 的模型（如
+  `gpt-image-2.5-flare`）。不传 `model`，或传了非图片模型，网关直接返回 `400` 并说明原因。
+- **参数与返回**：请求体原样透传给上游，可用参数以上游为准；返回 base64（`data[].b64_json`），
+  用量照常计入门户统计。
 
 ### curl 自测
 
 ```bash
 curl http://127.0.0.1:8088/v1/chat/completions \
+  -H "Authorization: Bearer <门户生成的 key>" \
   -H "Content-Type: application/json" \
   -d '{"model":"gpt-4.1","messages":[{"role":"user","content":"say ok"}]}'
 ```
+
+> 关闭客户端鉴权时可去掉 `Authorization` 头。
 
 ---
 
